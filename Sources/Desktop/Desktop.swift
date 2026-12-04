@@ -5,10 +5,19 @@ import HintCore
 /// Read-only views of the live desktop. No AX, so es-dev can call these from an untrusted shell.
 public enum Desktop {
     /// The on-screen window stack, front to back. The CGWindowList options live only here.
-    /// Safe from any thread.
+    /// Main actor only, because AppKit's hit test tells which windows clicks pass through.
+    @MainActor
     public static func windowSnapshot() -> WindowSnapshot {
         let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        return WindowSnapshot(cgWindowList: raw as? [[String: Any]] ?? [])
+        let listed = WindowSnapshot(cgWindowList: raw as? [[String: Any]] ?? [])
+        let displays = displays()
+        let primaryHeight = displays.primary?.bounds.height ?? 0
+        let passing = listed.clickProbes(displays: displays, selfPID: selfPID).filter { probe in
+            let area = probe.area.appKitRect(primaryDisplayHeight: primaryHeight).nsRect
+            let hit = NSWindow.windowNumber(at: NSPoint(x: area.midX, y: area.midY), belowWindowWithWindowNumber: Int(probe.below?.raw ?? 0))
+            return probe.passesClicks(hit: hit > 0 ? WindowID(UInt32(truncatingIfNeeded: hit)) : nil)
+        }
+        return listed.passingClicks(Set(passing.map(\.window)))
     }
 
     /// Active displays with their bounds in global display space. Safe from any thread.

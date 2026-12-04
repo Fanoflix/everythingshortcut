@@ -49,14 +49,14 @@ struct Scanner: Sendable {
     /// Snapshot the window stack, plan from it, fan out one probe per app, then apply occlusion
     /// against the same snapshot. `running` comes from NSWorkspace on the main actor.
     ///
-    /// `@concurrent` keeps this off the caller's actor, so the main thread only sends the trigger
-    /// and receives the result. Cancellation reaches every probe through `Task.isCancelled`.
-    /// Returns by `scanBudget + axMessagingTimeout` (see `AppProbe`).
+    /// `@concurrent` keeps this off the caller's actor, so the main thread only sends the trigger,
+    /// takes the window snapshot, and receives the result. Cancellation reaches every probe through
+    /// `Task.isCancelled`. Returns by `scanBudget + axMessagingTimeout` (see `AppProbe`).
     @concurrent
     func scan(_ running: RunningApps) async -> ScanReport {
         let start = ContinuousClock.now
         let deadline = start + config.scanBudget
-        let snapshot = Desktop.windowSnapshot()
+        let snapshot = await Desktop.windowSnapshot()
         let displays = Desktop.displays()
         let selfPID = Desktop.selfPID
         let plan = ScanPlan.make(snapshot: snapshot, displays: displays, running: running, selfPID: selfPID)

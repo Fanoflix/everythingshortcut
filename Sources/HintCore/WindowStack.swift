@@ -30,14 +30,16 @@ public struct WindowInfo: Hashable, Sendable {
     public let layer: Int
     public let alpha: Double
     public let bounds: GlobalRect
+    public let passesClicks: Bool
 
-    public init(id: WindowID, owner: PID, ownerName: String, layer: Int, alpha: Double, bounds: GlobalRect) {
+    public init(id: WindowID, owner: PID, ownerName: String, layer: Int, alpha: Double, bounds: GlobalRect, passesClicks: Bool = false) {
         self.id = id
         self.owner = owner
         self.ownerName = ownerName
         self.layer = layer
         self.alpha = alpha
         self.bounds = bounds
+        self.passesClicks = passesClicks
     }
 
     /// One of our overlay panels. They are transparent, so they never occlude and are never planned.
@@ -45,9 +47,31 @@ public struct WindowInfo: Hashable, Sendable {
     func isOverlay(selfPID: PID) -> Bool { owner == selfPID && layer == WindowLayer.overlay }
 
     /// Whether this window can hide what is behind it.
-    /// Alpha-0 windows (the invisible 1512x65 window in the grounding sample) and our own
-    /// overlay never occlude. Our other windows do, so badges for what is behind them are dropped.
-    public func occludes(selfPID: PID) -> Bool { alpha > 0 && !bounds.isEmpty && !isOverlay(selfPID: selfPID) }
+    /// Alpha-0 windows (the invisible 1512x65 window in the grounding sample), windows that clicks
+    /// pass through, and our own overlay never occlude. Our other windows do, so badges for what is
+    /// behind them are dropped.
+    public func occludes(selfPID: PID) -> Bool { alpha > 0 && !bounds.isEmpty && !passesClicks && !isOverlay(selfPID: selfPID) }
+
+    func passingClicks() -> WindowInfo {
+        WindowInfo(id: id, owner: owner, ownerName: ownerName, layer: layer, alpha: alpha, bounds: bounds, passesClicks: true)
+    }
+}
+
+public struct ClickProbe: Hashable, Sendable {
+    public let window: WindowID
+    public let area: GlobalRect
+    public let below: WindowID?
+
+    public init(window: WindowID, area: GlobalRect, below: WindowID?) {
+        self.window = window
+        self.area = area
+        self.below = below
+    }
+
+    public func passesClicks(hit: WindowID?) -> Bool {
+        guard let hit else { return false }
+        return hit != window
+    }
 }
 
 /// The on-screen window stack, front to back. Taken once per scan and shared by the plan
@@ -95,6 +119,23 @@ public struct WindowSnapshot: Hashable, Sendable {
             result.append(w)
         }
         return result
+    }
+
+    public func clickProbes(displays: [Display], selfPID: PID) -> [ClickProbe] {
+        var probes: [ClickProbe] = []
+        var inFront: WindowID?
+        for w in windows {
+            defer { inFront = w.id }
+            guard w.occludes(selfPID: selfPID),
+                  let area = displays.lazy.map({ w.bounds.intersection($0.bounds) }).first(where: { !$0.isEmpty })
+            else { continue }
+            probes.append(ClickProbe(window: w.id, area: area, below: inFront))
+        }
+        return probes
+    }
+
+    public func passingClicks(_ ids: Set<WindowID>) -> WindowSnapshot {
+        WindowSnapshot(windows: windows.map { ids.contains($0.id) ? $0.passingClicks() : $0 })
     }
 }
 
@@ -208,8 +249,8 @@ public enum Visibility {
     /// Whether a click at `point` would land on `surface`.
     ///
     /// Find the anchor window (the window the surface draws into that contains `point`), then
-    /// require that no occluding window in front of it contains `point`. Alpha-0 windows and our own
-    /// overlay never occlude. No anchor means the element is not on screen.
+    /// require that no occluding window in front of it contains `point`. Alpha-0 windows, windows that
+    /// clicks pass through, and our own overlay never occlude. No anchor means the element is not on screen.
     public static func isVisible(
         _ point: GlobalPoint,
         surface: Surface,

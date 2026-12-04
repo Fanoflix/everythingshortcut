@@ -13,6 +13,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 
 switch arguments.first {
 case "windows":
+    _ = NSApplication.shared
     print(WindowsDump.render(snapshot: Desktop.windowSnapshot(), displays: Desktop.displays(), running: Desktop.runningApps()))
     exit(0)
 case "fixture":

@@ -104,6 +104,39 @@ struct WindowStackTests {
         #expect(Sample.plan(Sample.locked).apps.isEmpty)
     }
 
+    @Test func aClickThroughWindowOverEverythingHidesNothing() {
+        let notch = Sample.w(60, PID(50), "Notch", layer: 27, 0, 0, 1512, 982)
+        let opaque = WindowSnapshot(windows: [notch] + Sample.unlocked.windows)
+        let clickThrough = opaque.passingClicks([notch.id])
+        #expect(Sample.plan(opaque).apps.isEmpty, "an opaque window over every display hides everything")
+        #expect(Sample.plan(clickThrough) == Sample.plan(Sample.unlocked))
+        #expect(Visibility.isVisible(GlobalPoint(x: 600, y: 400), surface: .window(Sample.a.id), pid: Sample.appA, in: clickThrough, selfPID: Sample.me))
+        #expect(Visibility.isVisible(GlobalPoint(x: 1420, y: 10), surface: .statusItem, pid: Sample.menuExtraApp, in: clickThrough, selfPID: Sample.me))
+        #expect(!Visibility.coverTest(surface: .window(Sample.a.id), pid: Sample.appA, in: clickThrough, selfPID: Sample.me)(GlobalRect(x: 150, y: 150, width: 50, height: 50)))
+        #expect(clickThrough.windows.filter(\.passesClicks) == [notch.passingClicks()])
+    }
+
+    @Test func clickProbesTestEachOccluderBelowTheWindowInFrontOfIt() {
+        let straddling = Sample.w(70, Sample.appB, "B", layer: 0, -100, 100, 400, 300)
+        let offscreen = Sample.w(71, Sample.appB, "B", layer: 0, 3000, 100, 400, 300)
+        let s = WindowSnapshot(windows: [Sample.overlay, Sample.invisible, Sample.wifi, straddling, offscreen, Sample.a])
+        #expect(s.clickProbes(displays: Sample.displays, selfPID: Sample.me) == [
+            ClickProbe(window: Sample.wifi.id, area: Sample.wifi.bounds, below: Sample.invisible.id),
+            ClickProbe(window: straddling.id, area: GlobalRect(x: 0, y: 100, width: 300, height: 300), below: Sample.wifi.id),
+            ClickProbe(window: Sample.a.id, area: Sample.a.bounds, below: offscreen.id),
+        ])
+        let secondDisplay = Sample.displays + [Display(id: DisplayID(2), bounds: GlobalRect(x: 1512, y: 0, width: 1920, height: 1080))]
+        #expect(s.clickProbes(displays: secondDisplay, selfPID: Sample.me).map(\.window) == [Sample.wifi.id, straddling.id, offscreen.id, Sample.a.id])
+        #expect(WindowSnapshot(windows: [Sample.a]).clickProbes(displays: Sample.displays, selfPID: Sample.me).first?.below == nil, "the frontmost window is tested from the front")
+    }
+
+    @Test func aProbePassesClicksOnlyWhenTheClickReachesAnotherWindow() {
+        let probe = ClickProbe(window: Sample.a.id, area: Sample.a.bounds, below: nil)
+        #expect(probe.passesClicks(hit: Sample.b.id))
+        #expect(!probe.passesClicks(hit: Sample.a.id))
+        #expect(!probe.passesClicks(hit: nil), "no answer from the window server keeps the window an occluder")
+    }
+
     @Test func alphaZeroAndOwnWindowsDoNotOcclude() {
         let s = Sample.unlocked
         #expect(Visibility.isVisible(GlobalPoint(x: 50, y: 10), surface: .menuBar, pid: Sample.appA, in: s, selfPID: Sample.me))
